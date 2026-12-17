@@ -511,6 +511,12 @@ globalThis.DungeonCore = {
 
 <script>
 "use strict";
+/* IIFE: the core script above declares createRun/MAP_W/... as globals, so
+   destructuring them again at top level would be a SyntaxError
+   ("Identifier 'createRun' has already been declared") and this whole
+   presentation script would never run. Inside a function scope the
+   destructured names simply shadow the globals. */
+(() => {
 const { createRun, findPath, key, MAP_W, MAP_H, PLAYER_MAX_HP } = globalThis.DungeonCore;
 const TILE = 24;
 const canvas = document.getElementById("game");
@@ -678,6 +684,7 @@ const seedParam = new URLSearchParams(location.search).get("seed");
 startRun(seedParam !== null && Number.isFinite(+seedParam)
   ? (+seedParam) | 0
   : (Math.random() * 2 ** 31) | 0);
+})();
 </script>
 </body>
 </html>
