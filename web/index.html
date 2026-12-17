@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dungeon Delver — procedural roguelike (web demo)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px; background: #0b0b14; color: #e6e8f5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  h1 { margin: 0; font-size: 26px; letter-spacing: .04em; }
+  h1 .sub { font-size: 14px; font-weight: 400; color: #9aa0c3; }
+  #hud {
+    display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+    justify-content: center; font-size: 16px; font-weight: 600;
+    max-width: 1056px; width: 100%;
+  }
+  #hpbar { width: 150px; height: 14px; background: #2a2a3d; border-radius: 7px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  #hpfill { height: 100%; background: linear-gradient(90deg, #e5484d, #f76b15); width: 100%; transition: width .15s; }
+  #wrap { position: relative; width: min(1056px, 100%); }
+  canvas { width: 100%; height: auto; display: block; border: 1px solid #34344d; border-radius: 8px; background: #05050a; touch-action: manipulation; }
+  #death {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(5,5,12,.78); border-radius: 8px; text-align: center;
+  }
+  #death .panel { background: #151527; border: 1px solid #34344d; border-radius: 12px; padding: 24px 34px; }
+  #death h2 { margin: 0 0 8px; color: #ff6b61; font-size: 34px; letter-spacing: .08em; }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; max-width: 1056px; }
+  button {
+    background: #23233c; color: #e6e8f5; border: 1px solid #45456b; border-radius: 8px;
+    padding: 8px 14px; font-size: 15px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #2e2e52; }
+  button:disabled { opacity: .4; cursor: default; }
+  input[type=number] {
+    width: 130px; background: #151527; color: #e6e8f5; border: 1px solid #45456b;
+    border-radius: 8px; padding: 8px; font-size: 15px;
+  }
+  #dpad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; justify-content: center; }
+  #dpad button { height: 48px; font-size: 19px; padding: 0; }
+  #log {
+    width: min(1056px, 100%); min-height: 118px; background: #10101e; border: 1px solid #2a2a44;
+    border-radius: 8px; padding: 10px 14px; font-size: 14.5px; line-height: 1.45;
+  }
+  #log div:last-child { color: #fff; }
+  #log div { color: #aab0d4; }
+  .help { color: #9aa0c3; font-size: 14px; text-align: center; max-width: 900px; line-height: 1.5; }
+  kbd { background: #23233c; border: 1px solid #45456b; border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; font-family: inherit; }
+</style>
+</head>
+<body>
+<h1>Dungeon Delver <span class="sub">procedural roguelike — playable web demo of the Unity project</span></h1>
+
+<div id="hud">
+  <span>Floor <span id="floor">1</span></span>
+  <span>HP <span id="hp">30/30</span> <span id="hpbar"><span id="hpfill" style="display:block"></span></span></span>
+  <span>🧪 Potions <span id="potions">1</span></span>
+  <span>🪙 Gold <span id="gold">0</span></span>
+  <span>💀 Kills <span id="kills">0</span></span>
+  <span>Seed <span id="seedLabel"></span></span>
+</div>
+
+<div id="wrap">
+  <canvas id="game" width="1056" height="720"></canvas>
+  <div id="death">
+    <div class="panel">
+      <h2>YOU DIED</h2>
+      <p>Permadeath — this run is over.</p>
+      <p id="deathStats"></p>
+      <button id="deathNew">New run (R)</button>
+      <button id="deathRetry">Retry seed (Shift+R)</button>
+    </div>
+  </div>
+</div>
+
+<div id="controls">
+  <button id="btnPotion">Drink potion (Q)</button>
+  <button id="btnDescend" disabled>Descend stairs (Enter)</button>
+  <button id="btnWait">Wait (Space)</button>
+  <button id="btnNew">New run (R)</button>
+  <button id="btnRetry">Retry seed</button>
+  <input type="number" id="seedInput" placeholder="Seed">
+  <button id="btnSeed">Play seed</button>
+</div>
+
+<div id="dpad" aria-label="Movement pad">
+  <span></span><button data-dx="0" data-dy="-1">▲</button><span></span>
+  <button data-dx="-1" data-dy="0">◀</button><button id="btnWaitPad">·</button><button data-dx="1" data-dy="0">▶</button>
+  <span></span><button data-dx="0" data-dy="1">▼</button><span></span>
+</div>
+
+<div id="log"></div>
+
+<p class="help">
+  Move with <kbd>WASD</kbd>/<kbd>←↑↓→</kbd>, the D-pad, or click/tap a tile to step toward it.
+  Walk into an enemy to attack it — but every move gives every enemy a turn, and enemies that
+  can see you will hunt you down. Grab gold and potions, find the stairs <b>&gt;</b>, press
+  <kbd>Enter</kbd> to descend into harder floors, and see how deep you get before permadeath.
+  Same seed = same dungeon, here and in the Unity project (share one with <code>?seed=12345</code>).
+</p>
+
+<script id="dungeon-core">
+"use strict";
+/*
+ * Dungeon Delver core logic — a faithful port of the Unity project's
+ * pure C# core (Assets/Scripts/Core). Same mulberry32 PRNG, same
+ * room/corridor generation, BFS pathfinding, line-of-sight fog of war,
+ * bump combat, loot and floor scaling, so a seed plays identically.
+ */
+const DIRS = [[0,-1],[1,0],[0,1],[-1,0]]; // N, E, S, W (fixed BFS order)
+const MAP_W = 44, MAP_H = 30, MAX_ROOMS = 12;
+const PLAYER_MAX_HP = 30, PLAYER_MIN_DMG = 3, PLAYER_MAX_DMG = 6, VIEW_RADIUS = 8;
+const POTION_HEAL = 10, DESCEND_HEAL = 4, GOLD_DROP_CHANCE = 0.65;
+
+function makeRng(seed) {
+  let state = seed >>> 0;
+  function nextUInt() {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (t ^ (t >>> 14)) >>> 0;
+  }
+  return {
+    nextUInt,
+    nextInt(min, max) { return max <= min ? min : min + (nextUInt() % (max - min)); },
+    nextBool() { return (nextUInt() & 1) === 0; },
+    nextChance(p) { return nextUInt() / 4294967296 < p; },
+  };
+}
+
+function floorSeed(runSeed, floor) {
+  return (runSeed ^ Math.imul(floor, 0x9E3779B9 | 0)) | 0;
+}
+
+const idx = (x, y) => y * MAP_W + x;
+const key = (x, y) => x + "," + y;
+
+function distanceMap(map, sx, sy) {
+  const dist = new Int32Array(MAP_W * MAP_H).fill(-1);
+  if (!map.walkable(sx, sy)) return dist;
+  const queue = [[sx, sy]];
+  dist[idx(sx, sy)] = 0;
+  for (let head = 0; head < queue.length; head++) {
+    const [cx, cy] = queue[head];
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (!map.walkable(nx, ny) || dist[idx(nx, ny)] !== -1) continue;
+      dist[idx(nx, ny)] = dist[idx(cx, cy)] + 1;
+      queue.push([nx, ny]);
+    }
+  }
+  return dist;
+}
+
+function findPath(map, sx, sy, gx, gy, blocked) {
+  if (sx === gx && sy === gy) return [];
+  if (!map.walkable(gx, gy)) return [];
+  const parent = new Map();
+  const visited = new Set([key(sx, sy)]);
+  const queue = [[sx, sy]];
+  let found = false;
+  for (let head = 0; head < queue.length && !found; head++) {
+    const [cx, cy] = queue[head];
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx, ny = cy + dy, k = key(nx, ny);
+      if (visited.has(k) || !map.walkable(nx, ny)) continue;
+      if (blocked && !(nx === gx && ny === gy) && blocked.has(k)) continue;
+      visited.add(k);
+      parent.set(k, [cx, cy]);
+      if (nx === gx && ny === gy) { found = true; break; }
+      queue.push([nx, ny]);
+    }
+  }
+  if (!found) return [];
+  const path = [];
+  let [x, y] = [gx, gy];
+  while (!(x === sx && y === sy)) {
+    path.push([x, y]);
+    [x, y] = parent.get(key(x, y));
+  }
+  return path.reverse();
+}
+
+function hasLineOfSight(map, x0, y0, x1, y1) {
+  const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+  const stepX = x0 < x1 ? 1 : -1, stepY = y0 < y1 ? 1 : -1;
+  let error = dx - dy, x = x0, y = y0;
+  while (true) {
+    const isEndpoint = (x === x0 && y === y0) || (x === x1 && y === y1);
+    if (!isEndpoint && !map.walkable(x, y)) return false;
+    if (x === x1 && y === y1) return true;
+    const doubled = 2 * error;
+    if (doubled > -dy) { error -= dy; x += stepX; }
+    if (doubled < dx) { error += dx; y += stepY; }
+  }
+}
+
+function computeVisible(map, ox, oy, radius) {
+  const visible = new Set();
+  const r2 = radius * radius;
+  for (let y = oy - radius; y <= oy + radius; y++) {
+    for (let x = ox - radius; x <= ox + radius; x++) {
+      if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) continue;
+      const dx = x - ox, dy = y - oy;
+      if (dx * dx + dy * dy > r2) continue;
+      if (hasLineOfSight(map, ox, oy, x, y)) visible.add(key(x, y));
+    }
+  }
+  return visible;
+}
+
+function generateDungeon(runSeed, floor) {
+  const rng = makeRng(floorSeed(runSeed, floor));
+  const tiles = new Uint8Array(MAP_W * MAP_H); // 0 wall, 1 floor
+  const rooms = [];
+  for (let attempt = 0; attempt < 240 && rooms.length < MAX_ROOMS; attempt++) {
+    const w = rng.nextInt(4, 10), h = rng.nextInt(3, 8);
+    const x = rng.nextInt(1, MAP_W - w), y = rng.nextInt(1, MAP_H - h);
+    const overlaps = rooms.some(r =>
+      x - 1 < r.x + r.w && x + w + 1 > r.x && y - 1 < r.y + r.h && y + h + 1 > r.y);
+    if (overlaps) continue;
+    rooms.push({ x, y, w, h, cx: x + (w >> 1), cy: y + (h >> 1) });
+    for (let ry = y; ry < y + h; ry++)
+      for (let rx = x; rx < x + w; rx++) tiles[idx(rx, ry)] = 1;
+  }
+  const carveH = (x0, x1, y) => {
+    const step = x1 >= x0 ? 1 : -1;
+    for (let x = x0; ; x += step) { tiles[idx(x, y)] = 1; if (x === x1) break; }
+  };
+  const carveV = (y0, y1, x) => {
+    const step = y1 >= y0 ? 1 : -1;
+    for (let y = y0; ; y += step) { tiles[idx(x, y)] = 1; if (y === y1) break; }
+  };
+  const corridor = (a, b) => {
+    if (rng.nextBool()) { carveH(a.cx, b.cx, a.cy); carveV(a.cy, b.cy, b.cx); }
+    else { carveV(a.cy, b.cy, a.cx); carveH(a.cx, b.cx, b.cy); }
+  };
+  // Chain-connect centres: guarantees the whole floor is reachable.
+  for (let i = 1; i < rooms.length; i++) corridor(rooms[i - 1], rooms[i]);
+  for (let i = 0; i < 2 && rooms.length > 2; i++) {
+    const a = rng.nextInt(0, rooms.length), b = rng.nextInt(0, rooms.length);
+    if (a !== b) corridor(rooms[a], rooms[b]);
+  }
+  const map = {
+    width: MAP_W, height: MAP_H, tiles, rooms,
+    start: [rooms[0].cx, rooms[0].cy],
+    stairs: null,
+    walkable(x, y) {
+      return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && tiles[idx(x, y)] === 1;
+    },
+  };
+  // Stairs on the BFS-farthest floor tile from the start.
+  const dist = distanceMap(map, map.start[0], map.start[1]);
+  let best = -1;
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      if (dist[idx(x, y)] > best) { best = dist[idx(x, y)]; map.stairs = [x, y]; }
+    }
+  }
+  return map;
+}
+
+const ENEMY_TEMPLATES = {
+  rat:    { name: "Rat",    symbol: "r", hp: 6,  minDmg: 1, maxDmg: 2, goldMin: 0,  goldMax: 4,  aggro: 6, color: "#b08a68" },
+  goblin: { name: "Goblin", symbol: "g", hp: 10, minDmg: 2, maxDmg: 3, goldMin: 3,  goldMax: 9,  aggro: 7, color: "#7ed957" },
+  orc:    { name: "Orc",    symbol: "o", hp: 17, minDmg: 3, maxDmg: 5, goldMin: 6,  goldMax: 15, aggro: 7, color: "#f07840" },
+  wraith: { name: "Wraith", symbol: "w", hp: 13, minDmg: 4, maxDmg: 6, goldMin: 10, goldMax: 22, aggro: 8, color: "#c07aff" },
+};
+
+function scaledTemplate(kind, floor) {
+  const t = ENEMY_TEMPLATES[kind];
+  const depth = floor - 1;
+  if (depth <= 0) return { ...t, maxHp: t.hp };
+  const hpBonus = depth * (kind === "orc" || kind === "wraith" ? 3 : 2);
+  const dmgBonus = Math.floor(depth / 2);
+  return {
+    ...t,
+    maxHp: t.hp + hpBonus,
+    minDmg: t.minDmg + dmgBonus,
+    maxDmg: t.maxDmg + dmgBonus,
+    goldMin: t.goldMin + depth,
+    goldMax: t.goldMax + depth * 2,
+  };
+}
+
+function pickEnemyKind(rng, floor) {
+  const ratW = floor >= 4 ? 1 : 4;
+  const goblinW = 4;
+  const orcW = floor >= 2 ? 2 + Math.floor(floor / 2) : 0;
+  const wraithW = floor >= 3 ? 1 + Math.floor(floor / 3) : 0;
+  let roll = rng.nextInt(0, ratW + goblinW + orcW + wraithW);
+  if (roll < ratW) return "rat";
+  roll -= ratW;
+  if (roll < goblinW) return "goblin";
+  roll -= goblinW;
+  if (roll < orcW) return "orc";
+  return "wraith";
+}
+
+const enemyCountForFloor = floor => Math.min(5 + floor * 2, 18);
+const goldPileCountForFloor = floor => Math.min(3 + floor, 8);
+const goldPileAmount = (rng, floor) => rng.nextInt(5, 16) + (floor - 1) * 2;
+
+function createRun(seed) {
+  const combatRng = makeRng((seed ^ 0x51AB3C9D) | 0);
+  const run = {
+    seed, floor: 1, map: null,
+    player: [0, 0], hp: PLAYER_MAX_HP, potions: 1,
+    gold: 0, kills: 0, turns: 0,
+    enemies: [], items: [], log: [],
+    explored: new Set(), visible: new Set(),
+    nextEnemyId: 1,
+    get alive() { return this.hp > 0; },
+    get onStairs() { return this.player[0] === this.map.stairs[0] && this.player[1] === this.map.stairs[1]; },
+    stats() {
+      return { seed: this.seed, floorsReached: this.floor, kills: this.kills, gold: this.gold, turns: this.turns };
+    },
+  };
+
+  function addLog(msg) {
+    run.log.push(msg);
+    if (run.log.length > 60) run.log.shift();
+  }
+  function updateFov() {
+    run.visible = computeVisible(run.map, run.player[0], run.player[1], VIEW_RADIUS);
+    for (const k of run.visible) run.explored.add(k);
+  }
+  function enemyAt(x, y) { return run.enemies.find(e => e.x === x && e.y === y) || null; }
+
+  function loadFloor() {
+    run.map = generateDungeon(run.seed, run.floor);
+    run.player = [...run.map.start];
+    run.enemies = [];
+    run.items = [];
+    run.explored = new Set();
+    const spawnRng = makeRng((floorSeed(run.seed, run.floor) ^ 0x27D4EB2F) | 0);
+    const dist = distanceMap(run.map, run.map.start[0], run.map.start[1]);
+    const candidates = minDist => {
+      const tiles = [];
+      for (let y = 0; y < MAP_H; y++) {
+        for (let x = 0; x < MAP_W; x++) {
+          if ((x === run.map.stairs[0] && y === run.map.stairs[1]) ||
+              (x === run.map.start[0] && y === run.map.start[1])) continue;
+          if (dist[idx(x, y)] >= minDist) tiles.push([x, y]);
+        }
+      }
+      return tiles;
+    };
+    const takeRandom = tiles => tiles.splice(spawnRng.nextInt(0, tiles.length), 1)[0];
+
+    const enemyTiles = candidates(8);
+    const enemyCount = Math.min(enemyCountForFloor(run.floor), enemyTiles.length);
+    for (let i = 0; i < enemyCount; i++) {
+      const [x, y] = takeRandom(enemyTiles);
+      const kind = pickEnemyKind(spawnRng, run.floor);
+      const t = scaledTemplate(kind, run.floor);
+      run.enemies.push({
+        id: run.nextEnemyId++, kind, name: t.name, symbol: t.symbol, color: t.color,
+        x, y, hp: t.maxHp, maxHp: t.maxHp,
+        minDmg: t.minDmg, maxDmg: t.maxDmg,
+        goldMin: t.goldMin, goldMax: t.goldMax, aggro: t.aggro,
+      });
+    }
+    let lootTiles = candidates(3).filter(([x, y]) => !enemyAt(x, y));
+    const goldPiles = Math.min(goldPileCountForFloor(run.floor), lootTiles.length);
+    for (let i = 0; i < goldPiles; i++) {
+      const [x, y] = takeRandom(lootTiles);
+      run.items.push({ kind: "gold", x, y, amount: goldPileAmount(spawnRng, run.floor) });
+    }
+    const potions = Math.min(2, lootTiles.length);
+    for (let i = 0; i < potions; i++) {
+      const [x, y] = takeRandom(lootTiles);
+      run.items.push({ kind: "potion", x, y, amount: 1 });
+    }
+    updateFov();
+  }
+
+  function attackEnemy(enemy) {
+    const damage = combatRng.nextInt(PLAYER_MIN_DMG, PLAYER_MAX_DMG + 1);
+    enemy.hp -= damage;
+    if (enemy.hp > 0) {
+      addLog(`You hit the ${enemy.name} for ${damage} (${enemy.hp}/${enemy.maxHp} HP).`);
+      return;
+    }
+    run.enemies = run.enemies.filter(e => e !== enemy);
+    run.kills++;
+    if (combatRng.nextChance(GOLD_DROP_CHANCE)) {
+      const gold = combatRng.nextInt(enemy.goldMin, enemy.goldMax + 1);
+      run.gold += gold;
+      addLog(`You slay the ${enemy.name} and loot ${gold} gold.`);
+    } else {
+      addLog(`You slay the ${enemy.name}.`);
+    }
+  }
+
+  function enemyTurn() {
+    for (const enemy of [...run.enemies]) {
+      if (!run.alive) return;
+      const manhattan = Math.abs(enemy.x - run.player[0]) + Math.abs(enemy.y - run.player[1]);
+      if (manhattan === 1) {
+        const damage = combatRng.nextInt(enemy.minDmg, enemy.maxDmg + 1);
+        run.hp -= damage;
+        addLog(`The ${enemy.name} hits you for ${damage} (${Math.max(run.hp, 0)}/${PLAYER_MAX_HP} HP).`);
+        if (!run.alive) addLog(`You die on floor ${run.floor}. Permadeath: the run is over.`);
+        continue;
+      }
+      const canSee = manhattan <= enemy.aggro &&
+        hasLineOfSight(run.map, enemy.x, enemy.y, run.player[0], run.player[1]);
+      if (canSee) {
+        const blocked = new Set(run.enemies.filter(e => e !== enemy).map(e => key(e.x, e.y)));
+        let path = findPath(run.map, enemy.x, enemy.y, run.player[0], run.player[1], blocked);
+        if (path.length === 0) {
+          // Corridor plugged by other enemies: head the right way anyway
+          // if the next tile is free, instead of freezing.
+          path = findPath(run.map, enemy.x, enemy.y, run.player[0], run.player[1]);
+          if (path.length > 0 && enemyAt(path[0][0], path[0][1])) path = [];
+        }
+        if (path.length > 0 && !(path[0][0] === run.player[0] && path[0][1] === run.player[1])) {
+          enemy.x = path[0][0]; enemy.y = path[0][1];
+        }
+      } else if (combatRng.nextChance(0.25)) {
+        const [dx, dy] = DIRS[combatRng.nextInt(0, 4)];
+        const nx = enemy.x + dx, ny = enemy.y + dy;
+        if (run.map.walkable(nx, ny) && !(nx === run.player[0] && ny === run.player[1]) && !enemyAt(nx, ny)) {
+          enemy.x = nx; enemy.y = ny;
+        }
+      }
+    }
+  }
+
+  function endPlayerTurn() {
+    run.turns++;
+    updateFov();
+    enemyTurn();
+    updateFov();
+  }
+
+  function collectItems() {
+    run.items = run.items.filter(item => {
+      if (item.x !== run.player[0] || item.y !== run.player[1]) return true;
+      if (item.kind === "gold") {
+        run.gold += item.amount;
+        addLog(`You pick up ${item.amount} gold.`);
+      } else {
+        run.potions++;
+        addLog("You pick up a health potion.");
+      }
+      return false;
+    });
+  }
+
+  run.tryMove = (dx, dy) => {
+    if (!run.alive || Math.abs(dx) + Math.abs(dy) !== 1) return false;
+    const tx = run.player[0] + dx, ty = run.player[1] + dy;
+    const enemy = enemyAt(tx, ty);
+    if (enemy) {
+      attackEnemy(enemy);
+      endPlayerTurn();
+      return true;
+    }
+    if (!run.map.walkable(tx, ty)) return false;
+    run.player = [tx, ty];
+    collectItems();
+    if (run.onStairs) addLog("Stairs lead down. Press Enter to descend.");
+    endPlayerTurn();
+    return true;
+  };
+  run.wait = () => {
+    if (!run.alive) return false;
+    endPlayerTurn();
+    return true;
+  };
+  run.drinkPotion = () => {
+    if (!run.alive || run.potions <= 0 || run.hp >= PLAYER_MAX_HP) return false;
+    run.potions--;
+    const healed = Math.min(POTION_HEAL, PLAYER_MAX_HP - run.hp);
+    run.hp += healed;
+    addLog(`You drink a potion and recover ${healed} HP.`);
+    endPlayerTurn();
+    return true;
+  };
+  run.descend = () => {
+    if (!run.alive || !run.onStairs) return false;
+    run.floor++;
+    const healed = Math.min(DESCEND_HEAL, PLAYER_MAX_HP - run.hp);
+    run.hp += healed;
+    loadFloor();
+    addLog(healed > 0
+      ? `You descend to floor ${run.floor} and catch your breath (+${healed} HP).`
+      : `You descend to floor ${run.floor}.`);
+    return true;
+  };
+
+  loadFloor();
+  addLog(`You enter the dungeon. Seed ${seed}. Find the stairs (>) and go deeper.`);
+  return run;
+}
+
+globalThis.DungeonCore = {
+  makeRng, floorSeed, generateDungeon, distanceMap, findPath,
+  hasLineOfSight, computeVisible, createRun, scaledTemplate,
+  pickEnemyKind, enemyCountForFloor, goldPileCountForFloor, goldPileAmount,
+  MAP_W, MAP_H, PLAYER_MAX_HP, VIEW_RADIUS, key, idx,
+};
+</script>
+
+<script>
+"use strict";
+const { createRun, findPath, key, MAP_W, MAP_H, PLAYER_MAX_HP } = globalThis.DungeonCore;
+const TILE = 24;
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let run = null;
+
+function startRun(seed) {
+  run = createRun(seed | 0);
+  document.getElementById("seedInput").value = run.seed;
+  render();
+}
+
+function render() {
+  // Tiles with fog of war: visible lit, explored dim, unexplored hidden.
+  ctx.fillStyle = "#05050a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let y = 0; y < MAP_H; y++) {
+    for (let x = 0; x < MAP_W; x++) {
+      const k = key(x, y);
+      const visible = run.visible.has(k);
+      if (!visible && !run.explored.has(k)) continue;
+      const wall = !run.map.walkable(x, y);
+      ctx.fillStyle = wall
+        ? (visible ? "#6b5d94" : "#2e2a45")
+        : (visible ? "#3d3a57" : "#1d1c2e");
+      ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+      if (!wall && visible) {
+        ctx.strokeStyle = "rgba(255,255,255,0.05)";
+        ctx.strokeRect(x * TILE + .5, y * TILE + .5, TILE - 1, TILE - 1);
+      }
+    }
+  }
+  const glyph = (x, y, ch, color, size) => {
+    ctx.fillStyle = color;
+    ctx.font = `bold ${size || 17}px ui-monospace, Menlo, Consolas, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(ch, x * TILE + TILE / 2, y * TILE + TILE / 2 + 1);
+  };
+  const [sx, sy] = run.map.stairs;
+  if (run.explored.has(key(sx, sy))) glyph(sx, sy, ">", "#3ff2d8", 20);
+
+  for (const item of run.items) {
+    if (!run.explored.has(key(item.x, item.y))) continue;
+    const dim = !run.visible.has(key(item.x, item.y));
+    ctx.globalAlpha = dim ? 0.45 : 1;
+    if (item.kind === "gold") {
+      ctx.fillStyle = "#ffcc40";
+      ctx.beginPath();
+      ctx.arc(item.x * TILE + 12, item.y * TILE + 12, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      glyph(item.x, item.y, "🧪", "#5df07a", 15);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  for (const enemy of run.enemies) {
+    if (!run.visible.has(key(enemy.x, enemy.y))) continue;
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.arc(enemy.x * TILE + 12, enemy.y * TILE + 12, 10, 0, Math.PI * 2);
+    ctx.fill();
+    glyph(enemy.x, enemy.y, enemy.symbol, enemy.color, 18);
+    // HP bar
+    ctx.fillStyle = "#2a2a3d";
+    ctx.fillRect(enemy.x * TILE + 3, enemy.y * TILE + 1, TILE - 6, 3);
+    ctx.fillStyle = "#e5484d";
+    ctx.fillRect(enemy.x * TILE + 3, enemy.y * TILE + 1,
+      (TILE - 6) * Math.max(enemy.hp, 0) / enemy.maxHp, 3);
+  }
+
+  const [px, py] = run.player;
+  ctx.fillStyle = "#2f6fd6";
+  ctx.beginPath();
+  ctx.arc(px * TILE + 12, py * TILE + 12, 10.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#bcd7ff";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  glyph(px, py, "@", "#ffffff", 17);
+
+  // HUD
+  document.getElementById("floor").textContent = run.floor;
+  document.getElementById("hp").textContent = `${Math.max(run.hp, 0)}/${PLAYER_MAX_HP}`;
+  document.getElementById("hpfill").style.width =
+    `${Math.max(run.hp, 0) / PLAYER_MAX_HP * 100}%`;
+  document.getElementById("potions").textContent = run.potions;
+  document.getElementById("gold").textContent = run.gold;
+  document.getElementById("kills").textContent = run.kills;
+  document.getElementById("seedLabel").textContent = run.seed;
+  document.getElementById("btnDescend").disabled = !(run.alive && run.onStairs);
+  document.getElementById("btnPotion").disabled =
+    !(run.alive && run.potions > 0 && run.hp < PLAYER_MAX_HP);
+  const logEl = document.getElementById("log");
+  logEl.innerHTML = "";
+  for (const line of run.log.slice(-6)) {
+    const div = document.createElement("div");
+    div.textContent = line;
+    logEl.appendChild(div);
+  }
+  const death = document.getElementById("death");
+  if (!run.alive) {
+    const s = run.stats();
+    document.getElementById("deathStats").textContent =
+      `Floors reached: ${s.floorsReached} · Kills: ${s.kills} · ` +
+      `Gold looted: ${s.gold} · Turns survived: ${s.turns} · Seed: ${s.seed}`;
+    death.style.display = "flex";
+  } else {
+    death.style.display = "none";
+  }
+}
+
+function act(fn) { if (fn()) render(); }
+
+document.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
+  if (k === "r") { startRun(e.shiftKey ? run.seed : (Math.random() * 2 ** 31) | 0); return; }
+  if (!run.alive) return;
+  if (k === "w" || k === "arrowup") act(() => run.tryMove(0, -1));
+  else if (k === "s" || k === "arrowdown") act(() => run.tryMove(0, 1));
+  else if (k === "a" || k === "arrowleft") act(() => run.tryMove(-1, 0));
+  else if (k === "d" || k === "arrowright") act(() => run.tryMove(1, 0));
+  else if (k === " " || k === ".") act(() => run.wait());
+  else if (k === "q" || k === "h") act(() => run.drinkPotion());
+  else if (k === "enter" || k === ">") act(() => run.descend());
+});
+
+canvas.addEventListener("pointerdown", e => {
+  if (!run.alive) return;
+  const rect = canvas.getBoundingClientRect();
+  const tx = Math.floor((e.clientX - rect.left) / rect.width * MAP_W);
+  const ty = Math.floor((e.clientY - rect.top) / rect.height * MAP_H);
+  if (!run.map.walkable(tx, ty)) return;
+  if (tx === run.map.stairs[0] && ty === run.map.stairs[1] && run.onStairs) {
+    act(() => run.descend());
+    return;
+  }
+  const path = findPath(run.map, run.player[0], run.player[1], tx, ty);
+  if (path.length === 0) return;
+  act(() => run.tryMove(path[0][0] - run.player[0], path[0][1] - run.player[1]));
+});
+
+document.querySelectorAll("#dpad button[data-dx]").forEach(btn => {
+  btn.addEventListener("click", () =>
+    act(() => run.tryMove(+btn.dataset.dx, +btn.dataset.dy)));
+});
+document.getElementById("btnWaitPad").addEventListener("click", () => act(() => run.wait()));
+document.getElementById("btnWait").addEventListener("click", () => act(() => run.wait()));
+document.getElementById("btnPotion").addEventListener("click", () => act(() => run.drinkPotion()));
+document.getElementById("btnDescend").addEventListener("click", () => act(() => run.descend()));
+document.getElementById("btnNew").addEventListener("click", () =>
+  startRun((Math.random() * 2 ** 31) | 0));
+document.getElementById("btnRetry").addEventListener("click", () => startRun(run.seed));
+document.getElementById("deathNew").addEventListener("click", () =>
+  startRun((Math.random() * 2 ** 31) | 0));
+document.getElementById("deathRetry").addEventListener("click", () => startRun(run.seed));
+document.getElementById("btnSeed").addEventListener("click", () => {
+  const value = parseInt(document.getElementById("seedInput").value, 10);
+  if (Number.isFinite(value)) startRun(value);
+});
+
+const seedParam = new URLSearchParams(location.search).get("seed");
+startRun(seedParam !== null && Number.isFinite(+seedParam)
+  ? (+seedParam) | 0
+  : (Math.random() * 2 ** 31) | 0);
+</script>
+</body>
+</html>
